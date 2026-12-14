@@ -21,17 +21,17 @@ import com.intellij.velocity.psi.*;
 import com.intellij.velocity.psi.directives.VtlAssignment;
 import com.intellij.velocity.psi.reference.VelocityNamingUtil;
 import com.intellij.velocity.psi.reference.VtlReferenceExpression;
-import consulo.application.util.function.Processor;
+import consulo.annotation.access.RequiredReadAction;
 import consulo.application.util.query.Query;
-import consulo.language.psi.PsiElement;
 import consulo.language.psi.PsiFile;
 import consulo.language.psi.PsiReference;
 import consulo.language.psi.search.ReferencesSearch;
 import consulo.util.lang.StringUtil;
 import consulo.util.lang.ref.Ref;
-
 import jakarta.annotation.Nonnull;
+
 import java.util.*;
+import java.util.function.Predicate;
 
 /**
  * @author Alexey Chmutov
@@ -45,14 +45,15 @@ public class TypeInferenceUtil {
     @Nonnull
     public static Collection<String> inferVariableType(final Query<consulo.language.psi.PsiReference> query) {
         final Ref<Set<String>> intersection = consulo.util.lang.ref.Ref.create(null);
-        query.forEach(new Processor<PsiReference>() {
+        query.forEach(new Predicate<>() {
             private boolean myIterableType = false;
 
-            public boolean process(final PsiReference psiReference) {
-                if (!(psiReference instanceof VtlReferenceExpression)) {
+            @Override
+            @RequiredReadAction
+            public boolean test(final PsiReference psiReference) {
+                if (!(psiReference instanceof VtlReferenceExpression reference)) {
                     return true;
                 }
-                final VtlReferenceExpression reference = (VtlReferenceExpression) psiReference;
                 final VtlReferenceExpression parentReference = reference.getParentReferenceExpression();
 
                 if (!myIterableType && parentReference != null && StringUtil.isNotEmpty(parentReference.getReferenceName())) {
@@ -60,19 +61,17 @@ public class TypeInferenceUtil {
                     intersect(classes, intersection);
                     return true;
                 }
-                PsiElement ancestor = reference.getParent();
-                if (!(ancestor instanceof VtlInterpolation)) {
+                if (!(reference.getParent() instanceof VtlInterpolation interpolation)) {
                     return true;
                 }
-                ancestor = ancestor.getParent();
-                if (!(ancestor instanceof VtlDirectiveHeader)) {
+                if (!(interpolation.getParent() instanceof VtlDirectiveHeader directiveHeader)) {
                     return true;
                 }
-                final VtlLoopVariable loopVariable = ((VtlDirectiveHeader) ancestor).findChildByClass(VtlLoopVariable.class);
+                final VtlLoopVariable loopVariable = directiveHeader.findChildByClass(VtlLoopVariable.class);
                 if (loopVariable == null) {
                     return true;
                 }
-                final Set<String> typeNames = new HashSet<String>();
+                final Set<String> typeNames = new HashSet<>();
                 for (final String typeName : inferVariableType(loopVariable)) {
                     typeNames.addAll(Arrays.asList(VtlLoopVariable.getVelocityIterables(typeName)));
                 }
@@ -90,10 +89,11 @@ public class TypeInferenceUtil {
         return intersection.isNull() ? Collections.<String>emptySet() : intersection.get();
     }
 
+    @RequiredReadAction
     public static Set<String> suggestClassesWithMember(final VtlReferenceExpression reference) {
         final PsiFile file = reference.getElement().getContainingFile();
         final String referenceName = reference.getReferenceName();
-        final Set<String> classes = new HashSet<String>();
+        final Set<String> classes = new HashSet<>();
         consulo.language.psi.PsiElement parent = reference.getParent();
         if (parent instanceof VtlMethodCallExpression) {
             CreateFromUsageUtils.addClassesWithMember(referenceName, file, classes, true, false);
@@ -122,5 +122,4 @@ public class TypeInferenceUtil {
             to.get().retainAll(classes);
         }
     }
-
 }

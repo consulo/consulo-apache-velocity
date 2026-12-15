@@ -15,6 +15,7 @@
  */
 package com.intellij.velocity.inspections;
 
+import consulo.ui.UIAccess;
 import com.intellij.velocity.VtlFileIndex;
 import com.intellij.velocity.psi.PsiUtil;
 import com.intellij.velocity.psi.files.VtlFile;
@@ -109,29 +110,27 @@ public abstract class DefineInCommentIntention implements IntentionAction {
         PsiDocumentManager documentManager = consulo.language.psi.PsiDocumentManager.getInstance(project);
         final Document documentToInsertComment = documentManager.getDocument(fileToInsertComment);
         assert documentToInsertComment != null;
-        new WriteCommandAction(project) {
-            @Override
-            @RequiredWriteAction
-            protected void run(Result result) throws Throwable {
-                Editor editor = FileEditorManager.getInstance(project).openTextEditor(
-                    OpenFileDescriptorFactory.getInstance(project)
-                        .builder(fileToInsertComment.getViewProvider().getVirtualFile())
-                        .build(),
-                    true
-                );
-                assert editor != null;
-                assert documentToInsertComment == editor.getDocument();
+        UIAccess uiAccess = UIAccess.current();
+        FileEditorManager.getInstance(project).openTextEditorAsync(
+            OpenFileDescriptorFactory.getInstance(project)
+                .builder(fileToInsertComment.getViewProvider().getVirtualFile())
+                .build(),
+            true
+        ).whenCompleteAsync((targetEditor, error) -> {
+                if (error != null || targetEditor == null || targetEditor.isDisposed() || project.isDisposed()
+                    || !ref.isValid() || !fileToInsertComment.isValid() || !fileWithVarReference.isValid()) {
+                    return;
+                }
                 int insertionIndex = documentToInsertComment.getText().startsWith(VtlFileIndex.IMPLICIT_INCLUDE_MARKER)
                     ? VtlFileIndex.IMPLICIT_INCLUDE_MARKER.length()
                     : 0;
-                editor.getCaretModel().moveToOffset(insertionIndex);
+                targetEditor.getCaretModel().moveToOffset(insertionIndex);
                 TemplateManager manager = TemplateManager.getInstance(project);
                 Template template = manager.createTemplate("", "");
                 String relativePath = addFileReference ? PsiUtil.getRelativePath(fileToInsertComment, fileWithVarReference) : null;
                 prepareTemplate(template, ref, relativePath, fileToInsertComment);
-                manager.startTemplate(editor, template);
-            }
-        }.execute();
+                manager.startTemplate(targetEditor, template);
+            }, uiAccess);
     }
 
     protected abstract void prepareTemplate(

@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package com.intellij.velocity.psi;
 
 import com.intellij.java.impl.codeInsight.completion.util.PsiTypeCanonicalLookupElement;
@@ -26,12 +25,14 @@ import com.intellij.velocity.psi.files.VtlFileType;
 import com.intellij.velocity.psi.reference.SoftFileReferenceSet;
 import com.intellij.velocity.psi.reference.VtlFileReferenceSet;
 import com.intellij.velocity.psi.reference.VtlReferenceExpression;
-import consulo.application.ApplicationManager;
-import consulo.application.util.function.Computable;
+import consulo.annotation.access.RequiredReadAction;
+import consulo.application.ReadAction;
 import consulo.document.util.TextRange;
 import consulo.language.ast.ASTNode;
 import consulo.language.ast.IElementType;
 import consulo.language.editor.completion.lookup.LookupElement;
+import consulo.language.psi.PsiElement;
+import consulo.language.psi.PsiFile;
 import consulo.language.psi.PsiReference;
 import consulo.language.psi.path.FileReference;
 import consulo.language.psi.path.FileReferenceSet;
@@ -41,10 +42,9 @@ import consulo.language.util.IncorrectOperationException;
 import consulo.project.Project;
 import consulo.util.io.FileUtil;
 import consulo.virtualFileSystem.VirtualFile;
-import org.jetbrains.annotations.NonNls;
-
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+
 import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
@@ -54,39 +54,42 @@ import java.util.regex.Pattern;
  * @author Alexey Chmutov
  */
 public class PsiUtil {
-    @NonNls
     private static final String NULL_TYPE_NAME = "???";
-    private static final Pattern FULLY_QUALIFIED_NAME_PATTERN = Pattern.compile("(([a-zA-Z_$][a-zA-Z_0-9$]*\\.)*)([a-zA-Z_$][a-zA-Z_0-9$]*)");
+    private static final Pattern FULLY_QUALIFIED_NAME_PATTERN =
+        Pattern.compile("(([a-zA-Z_$][a-zA-Z_0-9$]*\\.)*)([a-zA-Z_$][a-zA-Z_0-9$]*)");
 
+    @RequiredReadAction
     public static VtlReferenceExpression createVtlReferenceExpression(final String text, final consulo.project.Project project) {
         final VtlFile dummyFile = createDummyFile(project, "$" + text);
-        final consulo.language.psi.PsiElement interpolation = dummyFile.getFirstChild();
-        final consulo.language.psi.PsiElement refStart = interpolation.getFirstChild();
-        consulo.language.psi.PsiElement ref = refStart.getNextSibling();
+        final PsiElement interpolation = dummyFile.getFirstChild();
+        final PsiElement refStart = interpolation.getFirstChild();
+        PsiElement ref = refStart.getNextSibling();
         assert ref instanceof VtlReferenceExpression;
         return (VtlReferenceExpression) ref;
     }
 
-    public static consulo.language.psi.PsiElement createIdentifierElement(consulo.project.Project project, String name) {
+    @RequiredReadAction
+    public static PsiElement createIdentifierElement(consulo.project.Project project, String name) {
         final VtlFile dummyFile = createDummyFile(project, "$" + name);
-        final consulo.language.psi.PsiElement interpolation = dummyFile.getFirstChild();
-        final consulo.language.psi.PsiElement reference = interpolation.getLastChild();
+        final PsiElement interpolation = dummyFile.getFirstChild();
+        final PsiElement reference = interpolation.getLastChild();
         return assertElementType(reference.getFirstChild(), VtlElementTypes.IDENTIFIER);
     }
 
-    private static consulo.language.psi.PsiElement assertElementType(consulo.language.psi.PsiElement element, VtlTokenType type) {
+    private static PsiElement assertElementType(PsiElement element, VtlTokenType type) {
         assert element != null;
         ASTNode node = element.getNode();
         assert node != null && node.getElementType() == type;
         return element;
     }
 
+    @RequiredReadAction
     public static VtlLiteralExpressionType.VtlStringLiteral createStringLiteral(consulo.project.Project project, String text) {
         final VtlFile dummyFile = createDummyFile(project, "#m(" + text + ")");
-        final consulo.language.psi.PsiElement macroCall = dummyFile.getFirstChild();
-        final consulo.language.psi.PsiElement rightParen = macroCall.getLastChild();
-        final consulo.language.psi.PsiElement argList = rightParen.getPrevSibling();
-        final consulo.language.psi.PsiElement stringLiteral = argList.getFirstChild();
+        final PsiElement macroCall = dummyFile.getFirstChild();
+        final PsiElement rightParen = macroCall.getLastChild();
+        final PsiElement argList = rightParen.getPrevSibling();
+        final PsiElement stringLiteral = argList.getFirstChild();
         assert stringLiteral instanceof VtlLiteralExpressionType.VtlStringLiteral;
         return (VtlLiteralExpressionType.VtlStringLiteral) stringLiteral;
     }
@@ -96,9 +99,15 @@ public class PsiUtil {
         return (VtlFile) consulo.language.psi.PsiFileFactory.getInstance(project).createFileFromText(fileName, VtlLanguage.INSTANCE, text);
     }
 
-    public static boolean processDeclarations(@Nonnull final PsiScopeProcessor processor, @Nonnull final ResolveState state, @Nullable final consulo.language.psi.PsiElement lastParent,
-											  @Nullable Set<consulo.language.psi.PsiFile> filesVisited, @Nonnull final consulo.language.psi.PsiElement elementToProcess) {
-        consulo.language.psi.PsiElement child = lastParent == null ? elementToProcess.getLastChild() : lastParent.getPrevSibling();
+    @RequiredReadAction
+    public static boolean processDeclarations(
+        @Nonnull PsiScopeProcessor processor,
+        @Nonnull ResolveState state,
+        @Nullable PsiElement lastParent,
+        @Nullable Set<PsiFile> filesVisited,
+        @Nonnull PsiElement elementToProcess
+    ) {
+        PsiElement child = lastParent == null ? elementToProcess.getLastChild() : lastParent.getPrevSibling();
 
         if (child == null || child.getParent() instanceof VtlDirectiveHeader) {
             return true;
@@ -113,11 +122,11 @@ public class PsiUtil {
                     return false;
                 }
             }
-            if (child instanceof VtlParse) {
+            if (child instanceof VtlParse vtlParse) {
                 if (filesVisited == null) {
-                    filesVisited = new HashSet<consulo.language.psi.PsiFile>();
+                    filesVisited = new HashSet<>();
                 }
-                VtlFile file = ((VtlParse) child).resolveFile();
+                VtlFile file = vtlParse.resolveFile();
                 if (file != null && !filesVisited.contains(file)) {
                     filesVisited.add(file);
                     if (!processDeclarations(processor, consulo.language.psi.resolve.ResolveState.initial(), null, filesVisited, file)) {
@@ -130,7 +139,8 @@ public class PsiUtil {
         return true;
     }
 
-    public static boolean isFormalNotationStart(@Nullable consulo.language.psi.PsiElement element) {
+    @RequiredReadAction
+    public static boolean isFormalNotationStart(@Nullable PsiElement element) {
         if (element == null) {
             return false;
         }
@@ -152,11 +162,11 @@ public class PsiUtil {
     }
 
     @Nullable
-    public static PsiType getBoxedType(PsiType type, @Nonnull consulo.language.psi.PsiElement context) {
-        if (!(type instanceof PsiPrimitiveType) || PsiType.VOID.equals(type)) {
+    public static PsiType getBoxedType(PsiType type, @Nonnull PsiElement context) {
+        if (!(type instanceof PsiPrimitiveType primitiveType) || PsiType.VOID.equals(type)) {
             return type;
         }
-      PsiClassType boxedType = ((PsiPrimitiveType)type).getBoxedType(context);
+        PsiClassType boxedType = primitiveType.getBoxedType(context);
         if (boxedType == null) {
             return type;
         }
@@ -170,7 +180,7 @@ public class PsiUtil {
     }
 
     @Nullable
-    public static consulo.document.util.TextRange findRange(@Nonnull String source, @Nonnull String startMarker, @Nonnull String endMarker) {
+    public static TextRange findRange(@Nonnull String source, @Nonnull String startMarker, @Nonnull String endMarker) {
         int start = source.indexOf(startMarker);
         if (start < 0) {
             return null;
@@ -183,11 +193,12 @@ public class PsiUtil {
         return new TextRange(start, end);
     }
 
-    public static boolean isTypeOf(final consulo.language.psi.PsiElement element, final VtlTokenType... elementTypes) {
+    @RequiredReadAction
+    public static boolean isTypeOf(final PsiElement element, final VtlTokenType... elementTypes) {
         if (element == null) {
             return false;
         }
-        consulo.language.psi.PsiElement child = element.getFirstChild();
+        PsiElement child = element.getFirstChild();
         if (child == null) {
             return false;
         }
@@ -201,7 +212,7 @@ public class PsiUtil {
     }
 
     @Nonnull
-    public static FileReference[] getFileReferences(@Nonnull String text, @Nonnull consulo.language.psi.PsiElement element, int startOffset, final boolean considerVelocityProperties) {
+    public static FileReference[] getFileReferences(@Nonnull String text, @Nonnull PsiElement element, int startOffset, final boolean considerVelocityProperties) {
         FileReferenceSet set = considerVelocityProperties
                 ? new VtlFileReferenceSet(text, element, startOffset)
                 : new SoftFileReferenceSet(text, element, startOffset);
@@ -209,9 +220,11 @@ public class PsiUtil {
     }
 
     @Nullable
-    public static <T extends consulo.language.psi.PsiFile> T findFile(@Nonnull PsiReference[] references, Class<T> fileClass) {
-        for (final consulo.language.psi.PsiReference reference : references) {
-            final consulo.language.psi.PsiElement target = reference.resolve();
+    @RequiredReadAction
+    @SuppressWarnings("unchecked")
+    public static <T extends PsiFile> T findFile(@Nonnull PsiReference[] references, Class<T> fileClass) {
+        for (final PsiReference reference : references) {
+            final PsiElement target = reference.resolve();
             if (fileClass.isInstance(target)) {
                 return (T) target;
             }
@@ -220,7 +233,7 @@ public class PsiUtil {
     }
 
     @Nullable
-    public static String getRelativePath(@Nonnull consulo.language.psi.PsiFile base, @Nonnull consulo.language.psi.PsiFile target) {
+    public static String getRelativePath(@Nonnull PsiFile base, @Nonnull PsiFile target) {
         return getRelativePath(getPath(base), getPath(target));
     }
 
@@ -237,23 +250,21 @@ public class PsiUtil {
     }
 
     @Nullable
-    public static String getPath(@Nonnull consulo.language.psi.PsiFile file) {
-        final VirtualFile baseFile = file.getVirtualFile();
+    public static String getPath(@Nonnull PsiFile file) {
+        VirtualFile baseFile = file.getVirtualFile();
         if (baseFile == null) {
             return null;
         }
         return baseFile.getPath();
     }
 
-    public static LookupElement createPsiTypeLookupElement(final consulo.language.psi.PsiElement element, final String typeName) {
-        return ApplicationManager.getApplication().runReadAction(new Computable<LookupElement>() {
-            public LookupElement compute() {
-                try {
-                    final PsiElementFactory elementFactory = JavaPsiFacade.getInstance(element.getProject()).getElementFactory();
-                    return new PsiTypeCanonicalLookupElement(elementFactory.createTypeFromText(typeName, element));
-                } catch (IncorrectOperationException e) {
-                    return null;
-                }
+    public static LookupElement createPsiTypeLookupElement(PsiElement element, String typeName) {
+        return ReadAction.compute(() -> {
+            try {
+                PsiElementFactory elementFactory = JavaPsiFacade.getInstance(element.getProject()).getElementFactory();
+                return new PsiTypeCanonicalLookupElement(elementFactory.createTypeFromText(typeName, element));
+            } catch (IncorrectOperationException e) {
+                return null;
             }
         });
     }
